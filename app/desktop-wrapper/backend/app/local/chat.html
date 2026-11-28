@@ -278,6 +278,16 @@
   }
   #chrome a { color: #fff; }
   #rent-sheet[hidden] { display: none; }
+  #backup-sheet { display: flex; flex-direction: column; gap: 0.45rem; margin: 0 0 0.7rem; padding: 0.8rem 0.9rem; border-radius: 1rem; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,196,176,0.35); color: #fff; }
+  #backup-sheet[hidden], #backup-sheet [hidden] { display: none !important; }
+  #backup-sheet h2, #backup-sheet h3 { margin: 0.2rem 0 0; font-weight: 500; }
+  #backup-sheet input[type=email], #backup-sheet input[type=text], #backup-sheet input[type=password] { background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(243,230,216,0.35); border-radius: 999px; padding: 0.5rem 0.8rem; font: inherit; font-size: 16px; min-height: 44px; box-sizing: border-box; max-width: 22rem; }
+  #backup-sheet button { min-height: 44px; align-self: flex-start; }
+  #backupCloudIn, #backupCodeRow { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+  #backupList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+  #backupList li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  #backupRestoreBox label { display: flex; gap: 0.5rem; align-items: center; min-height: 44px; }
+  #backupRestoreBox input[type=checkbox] { width: 22px; height: 22px; }
   #rent-sheet select, #rent-sheet input[type="text"] {
     background: rgba(255, 255, 255, 0.08);
     color: #fff;
@@ -697,6 +707,7 @@
   <a id="advancedLink" href="/translator.html">Advanced</a>
   <button id="openTurtle" type="button">Sea turtle</button>
   <button id="openHost" type="button">Computer</button>
+  <button id="openBackup" type="button" aria-expanded="false" aria-controls="backup-sheet" hidden>Backup</button>
 </div>
 <nav id="chrome">
   <button id="roleCoding" type="button" aria-pressed="true">Coding</button>
@@ -722,6 +733,35 @@
 <section id="relay-sheet" hidden>
   <select id="relayTarget" aria-label="Other chat"></select>
   <button id="relayGo" type="button">Send</button>
+</section>
+<section id="backup-sheet" aria-labelledby="backupTitle" hidden>
+  <h2 id="backupTitle">Cloud backup</h2>
+  <p id="backupStatus" aria-live="polite">Checking…</p>
+  <div id="backupCloudIn">
+    <label for="backupEmail">Cloud email</label>
+    <input id="backupEmail" type="email" autocomplete="email" placeholder="you@example.com">
+    <button id="backupSendCode" type="button">Email me a sign-in link</button>
+    <span id="backupCodeRow" hidden>
+      <label for="backupCode">Link or code from the email</label>
+      <input id="backupCode" type="text" autocomplete="one-time-code" maxlength="600" placeholder="Paste the link (do not click it)">
+      <button id="backupVerify" type="button">Sign in to cloud</button>
+    </span>
+  </div>
+  <p id="backupCloudOut" hidden><span id="backupCloudWho"></span> <button id="backupSignOut" type="button">Sign out of cloud</button></p>
+  <label for="backupPass">Backup passphrase (12+ characters, never saved or sent)</label>
+  <input id="backupPass" type="password" autocomplete="new-password" minlength="12">
+  <button id="backupNow" type="button">Back up now</button>
+  <h3>Your backups</h3>
+  <button id="backupRefresh" type="button">Refresh list</button>
+  <ul id="backupList" aria-label="Backups"></ul>
+  <div id="backupRestoreBox" hidden>
+    <p id="backupRestoreWhat"></p>
+    <label><input id="backupRestoreOk" type="checkbox"> Merge this backup into this computer. Nothing is lost: if both have a change, the newer one wins and the other is kept beside it.</label>
+    <button id="backupRestoreGo" type="button" disabled>Restore</button>
+    <button id="backupRestoreCancel" type="button">Cancel</button>
+  </div>
+  <p id="backupMsg" role="status" aria-live="polite"></p>
+  <button id="backupClose" type="button">Close</button>
 </section>
 <section id="rent-sheet" hidden>
   <p id="autoOffer"></p>
@@ -1202,6 +1242,7 @@ function showSignedOut() {
   document.getElementById("setPassword").hidden = true;
   document.getElementById("authWho").textContent = "";
   document.getElementById("relay-sheet").hidden = true;
+  if (window.simcoBackupShow) window.simcoBackupShow(false);
   showDemoList();
   if (typeof loadLife === "function") loadLife();
 }
@@ -1217,6 +1258,7 @@ function showSignedIn(email) {
   document.getElementById("confirmEmail").hidden = true;
   document.getElementById("resetPassword").hidden = true;
   document.getElementById("authWho").textContent = email;
+  if (window.simcoBackupShow) window.simcoBackupShow(true);
   loadLife();
 }
 
@@ -1982,6 +2024,102 @@ if (window.simcoHost && window.simcoHost.needsHost()) {
   if (window.simcoHost && window.simcoHost.native()) showHostEditor();
   startClient();
 }
+
+/* Cloud backup (SIMKO_CLOUD_BACKUP). Passphrase never stored or sent anywhere except to this computer's engine. */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let pickId = "";
+  async function plat(path, body) {
+    const r = await fetch("/api/platform/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(body || {}), token: authToken }) });
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    if (!r.ok && !j.error) j.error = "Not available.";
+    return j;
+  }
+  function msg(t) { $("backupMsg").textContent = t; }
+  function when(s) { if (!s) return ""; const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/.exec(s); const d = m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])) : new Date(typeof s === "number" ? s * 1000 : s); return isNaN(d) ? String(s) : d.toLocaleString(); }
+  async function refreshStatus() {
+    const [st, cl] = await Promise.all([plat("backup/status"), plat("cloud/status")]);
+    const signed = !!cl.signed_in;
+    $("backupCloudIn").hidden = signed; $("backupCloudOut").hidden = !signed;
+    $("backupCloudWho").textContent = signed ? "Signed in to cloud as " + cl.email + "." : "";
+    const q = (st.queued || []).length;
+    let t = st.enabled ? "Cloud backup is on. Backups are encrypted on this computer before upload." : "Cloud backup is off.";
+    if (st.last_success) t += " Last upload: " + when(st.last_success) + ".";
+    if (q) t += " " + q + (q === 1 ? " backup is" : " backups are") + " waiting to upload" + (signed ? "." : " (sign in to cloud).");
+    if (!signed) t += " Not signed in to cloud.";
+    $("backupStatus").textContent = t;
+    return { st, cl };
+  }
+  async function refreshList() {
+    const r = await plat("backup/list");
+    const ul = $("backupList"); ul.textContent = "";
+    const rows = [...(r.queued || []).map((q) => ({ backup_id: q.backup_id, where: "On this computer, waiting to upload" })), ...(r.backups || []).map((b) => ({ ...b, where: b.complete ? "In the cloud" : "Upload not finished" }))];
+    if (!rows.length) { const li = document.createElement("li"); li.textContent = "No backups yet."; ul.appendChild(li); return; }
+    for (const b of rows) {
+      const li = document.createElement("li");
+      const span = document.createElement("span"); span.textContent = when(b.created_at || b.backup_id) + " · " + b.where; li.appendChild(span);
+      if (b.where !== "Upload not finished") {
+        const btn = document.createElement("button"); btn.type = "button"; btn.className = "backupRestore"; btn.textContent = "Restore"; btn.dataset.id = b.backup_id;
+        btn.setAttribute("aria-label", "Restore the backup from " + when(b.created_at || b.backup_id));
+        btn.addEventListener("click", () => { pickId = b.backup_id; $("backupRestoreWhat").textContent = "Restore the backup from " + when(b.created_at || b.backup_id) + "? Type your backup passphrase above first."; $("backupRestoreOk").checked = false; $("backupRestoreGo").disabled = true; $("backupRestoreBox").hidden = false; $("backupRestoreOk").focus(); });
+        li.appendChild(btn);
+      }
+      ul.appendChild(li);
+    }
+  }
+  async function open() {
+    $("backup-sheet").hidden = false; $("openBackup").setAttribute("aria-expanded", "true");
+    if (!$("backupEmail").value) $("backupEmail").value = $("authWho").textContent || "";
+    msg(""); await refreshStatus(); await refreshList();
+    $("backupTitle").scrollIntoView({ block: "nearest" });
+  }
+  function close() { $("backup-sheet").hidden = true; $("openBackup").setAttribute("aria-expanded", "false"); $("backupPass").value = ""; $("backupRestoreBox").hidden = true; $("openBackup").focus(); }
+  $("openBackup").addEventListener("click", () => ($("backup-sheet").hidden ? open() : close()));
+  $("backupClose").addEventListener("click", close);
+  $("backup-sheet").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } });
+  $("backupSendCode").addEventListener("click", async () => {
+    msg("Sending…"); const r = await plat("cloud/send-code", { email: $("backupEmail").value });
+    if (r.ok) { $("backupCodeRow").hidden = false; msg("Sent to " + r.email + ". In the email, right-click the link, copy it, and paste it below (do not open it). A code works too."); $("backupCode").focus(); } else msg(r.error || "Could not send the email.");
+  });
+  async function verify() {
+    msg("Checking…"); const r = await plat("cloud/verify-code", { email: $("backupEmail").value, code: $("backupCode").value });
+    $("backupCode").value = "";
+    if (r.ok) { msg("Signed in to cloud."); $("backupCodeRow").hidden = true; await plat("backup/flush"); await refreshStatus(); await refreshList(); $("backupPass").focus(); } else msg(r.error || "That code did not work.");
+  }
+  $("backupVerify").addEventListener("click", verify);
+  $("backupCode").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); verify(); } });
+  $("backupSignOut").addEventListener("click", async () => { await plat("cloud/sign-out"); msg("Signed out of cloud. New backups wait on this computer."); await refreshStatus(); await refreshList(); });
+  async function backupNow() {
+    const p = $("backupPass").value;
+    if (p.length < 12) { msg("The passphrase needs at least 12 characters."); $("backupPass").focus(); return; }
+    $("backupNow").disabled = true; msg("Encrypting…");
+    try {
+      const r = await plat("backup/create", { passphrase: p });
+      if (!r.ok) msg(r.error || "Backup failed.");
+      else msg(r.uploaded ? "Backed up and uploaded." : "Backed up on this computer. It uploads when you are signed in to cloud and online.");
+    } finally { $("backupNow").disabled = false; }
+    await refreshStatus(); await refreshList();
+  }
+  $("backupNow").addEventListener("click", backupNow);
+  $("backupPass").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); backupNow(); } });
+  $("backupRefresh").addEventListener("click", async () => { msg(""); await refreshStatus(); await refreshList(); msg("List updated."); });
+  $("backupRestoreOk").addEventListener("change", () => { $("backupRestoreGo").disabled = !$("backupRestoreOk").checked; });
+  $("backupRestoreCancel").addEventListener("click", () => { $("backupRestoreBox").hidden = true; pickId = ""; msg("Restore cancelled."); });
+  $("backupRestoreGo").addEventListener("click", async () => {
+    const p = $("backupPass").value;
+    if (p.length < 12) { msg("Type your backup passphrase first."); $("backupPass").focus(); return; }
+    $("backupRestoreGo").disabled = true; msg("Checking and restoring…");
+    const r = await plat("backup/restore", { backup_id: pickId, passphrase: p, owner_confirmed: true });
+    if (r.ok) { msg("Restored. A copy of your data from before the restore was kept on this computer."); $("backupRestoreBox").hidden = true; }
+    else { msg(/passphrase|decrypt|tamper|integrity/i.test(r.error || "") ? "Wrong passphrase, or the backup was changed. Nothing on this computer was touched." : (r.error || "Restore failed. Nothing on this computer was touched.")); $("backupRestoreGo").disabled = !$("backupRestoreOk").checked; }
+  });
+  window.simcoBackupShow = async function (signedIn) {
+    let on = false;
+    if (signedIn) { try { const c = await (await fetch("/api/platform/config")).json(); on = !!(c.flags && c.flags.cloud_backup); } catch (e) {} }
+    $("openBackup").hidden = !on;
+    if (!on) $("backup-sheet").hidden = true;
+  };
+})();
 </script>
 <script src="/platform-preview.js"></script>
 </body>

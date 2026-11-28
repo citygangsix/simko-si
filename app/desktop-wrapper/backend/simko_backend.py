@@ -35,6 +35,10 @@ setup_steps.configure_env()
 DATA = setup_steps.data_dir()
 os.environ.setdefault("SIMKOSI_VERSION", VERSION)
 os.environ.setdefault("PODCODER_ROOT", str(DATA / "mission"))
+# Encrypted cloud backup is on (Joseph, Nov 27 2026). Public publishable key only; user tokens stay in memory.
+os.environ.setdefault("SIMKO_CLOUD_BACKUP", "1")
+os.environ.setdefault("SUPABASE_URL", "https://wxvjajecvklfjxppawdx.supabase.co")
+os.environ.setdefault("SUPABASE_ANON_KEY", "sb_publishable_UDiJmH1JTgfu4WONpbftZA_gMOkaOju")
 os.environ["PODCODER_HOST"] = "127.0.0.1"
 os.environ["PODCODER_GALLERY_LOCAL"] = os.environ.get("PODCODER_GALLERY_LOCAL", "1")
 

@@ -20,6 +20,8 @@ def _feature_route(path, active):
         return active['memory_sync']
     if path == '/api/platform/notify/test':
         return active['notifications']
+    if path.startswith('/api/platform/backup/') or path.startswith('/api/platform/cloud/'):
+        return active['cloud_backup']
     return False
 
 
@@ -156,6 +158,17 @@ def handle(method, path, body, state):
         if path == '/api/platform/browser/read':
             import browser_driver
             return 200, browser_driver.read(str(body.get('url','')))
+        if path.startswith('/api/platform/cloud/'):
+            import cloud_signin
+            action = path.rsplit('/',1)[-1]
+            if action == 'status':
+                return 200, cloud_signin.status(owner)
+            if action == 'send-code':
+                return 200, cloud_signin.send_code(owner,str(body.get('email','')))
+            if action == 'verify-code':
+                return 200, cloud_signin.verify_code(owner,str(body.get('email','')),str(body.get('code','')))
+            if action == 'sign-out':
+                return 200, cloud_signin.sign_out(owner)
         if path.startswith('/api/platform/backup/'):
             import cloud_backup
             action = path.rsplit('/',1)[-1]
